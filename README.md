@@ -32,8 +32,8 @@ hand it to a coding agent.
 
 ## Rules
 
-- Cover all 32 tasks (6,079 pre-cutoff test prompts).
-- Don't train, tune or select models on the test rows. The training and validation splits are fine.
-- Send every answer your method gave. We check the number of invalid answers before we accept an entry.
-- Don't add prompts, survey data or model reasoning to this repository. Some of the surveys
+- Submissions cover all 32 tasks (6,079 pre-cutoff test prompts).
+- Please don't train, tune or select models on the test rows.
+- Please send every answer your method gave. We check the number of invalid answers before we accept an entry.
+- Please don't add prompts, survey data or model reasoning to this repository. Some of the surveys
   don't allow redistribution. The check script leaves them out.
