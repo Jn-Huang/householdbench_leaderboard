@@ -59,7 +59,7 @@ one doesn't, open an issue here.
 ### 3. Run your method
 
 Send only `system` and `user` to a model. The same files also hold the answers (`assistant`).
-For models behind an OpenAI-compatible API:
+To query a model through [OpenRouter](https://openrouter.ai), set `OPENROUTER_API_KEY` and run:
 
 ```bash
 cd ../householdbench_eval
@@ -70,7 +70,8 @@ uv run household-bench-eval generate \
 ```
 
 Add `--max-rows-per-task 5` first for a cheap trial that shows the cost. Use a different output
-folder for the trial. All options are in
+folder for the trial. For another OpenAI-compatible server, such as a local vLLM, use `--api-base`
+and `--api-key-env`. All options are in
 [`docs/generate.md`](https://github.com/Jn-Huang/householdbench_eval/blob/main/docs/generate.md).
 
 With your own code, write one `<task>.jsonl` per task, with one line per prompt:
@@ -80,8 +81,8 @@ With your own code, write one `<task>.jsonl` per task, with one line per prompt:
 ```
 
 - `id` and `time` are copied from the prompt. Together they identify the row.
-- `prediction` is the model's raw answer, as a string. The answer format of each task is in
-  [`docs/tasks.md`](https://github.com/Jn-Huang/householdbench_eval/blob/main/docs/tasks.md).
+- `prediction` is the model's raw answer, as a string. `uv run household-bench-eval describe --task <task>`
+  prints the answer format of a task.
 - Every prompt needs a row. If the model gave no answer, use an empty string.
 
 ### 4. Check and write the submission
@@ -98,6 +99,7 @@ The script checks the prompts again, checks that every row is there exactly once
 `submissions/<your_model>/predictions/<task>.jsonl` (about 0.5 MB in total). Those files hold only
 `id`, `time` and the final answer. An answer the scorer can't read is written as an empty string
 and counts as invalid; the script prints how many there are. Commit these files, not your raw ones.
+If your folder has no `settings.yaml` yet, the script adds the template.
 
 ### 5. Fill in `settings.yaml`
 
@@ -129,4 +131,5 @@ submissions/<your_model>/
   paid run.
 - Don't edit `prompt_checksums.csv` or the prompts to make a check pass.
 - Ask the person what the model was trained on. Don't guess `training_data`.
+- Don't blank or drop answers. If many are invalid, tell the person.
 - Never commit prompts, raw survey files, raw model outputs or reasoning.

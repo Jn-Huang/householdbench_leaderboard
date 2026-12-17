@@ -27,12 +27,15 @@ def repo(tmp_path, monkeypatch):
     expected = {TASK: {"task": TASK, "rows": "2", "sha256": cs.prompt_checksum(PROMPTS)}}
     monkeypatch.setattr(cs, "load_checksums", lambda: expected)
     write(tmp_path / "prompts" / f"{TASK}.jsonl", PROMPTS)
+    template = tmp_path / "submissions" / "_template" / "settings.yaml"
+    template.parent.mkdir(parents=True)
+    template.write_text("name: My Model\n")
     return tmp_path
 
 
-def run(repo: Path, predictions: list[dict]) -> int:
+def run(repo: Path, predictions: list[dict], name: str = "m") -> int:
     write(repo / "preds" / f"{TASK}.jsonl", predictions)
-    return cs.main(["--prompts", str(repo / "prompts"), "--predictions", str(repo / "preds"), "--name", "m"])
+    return cs.main(["--prompts", str(repo / "prompts"), "--predictions", str(repo / "preds"), "--name", name])
 
 
 def answers(*texts: str) -> list[dict]:
@@ -58,7 +61,26 @@ def test_unreadable_answer_is_written_empty(repo, capsys):
     assert run(repo, answers("My income was 50,000, so I can't say", "[1, 2]")) == 0
     out = cs.read_jsonl(repo / "submissions" / "m" / "predictions" / f"{TASK}.jsonl")
     assert [row["prediction"] for row in out] == ["", ""]
-    assert "2 answers can't be read" in capsys.readouterr().out
+    assert "Invalid answers: 2 of 2." in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("text", ["[" + "9" * 400 + "]", "[" * 100_000])
+def test_runaway_answer_counts_as_invalid(text):
+    assert cs.final_answer(TASK, text) == ""
+
+
+def test_settings_are_created_once_and_then_kept(repo):
+    assert run(repo, answers("[1]", "[2]")) == 0
+    settings = repo / "submissions" / "m" / "settings.yaml"
+    settings.write_text("name: Mine\n")
+    assert run(repo, answers("[1]", "[2]")) == 0
+    assert settings.read_text() == "name: Mine\n"
+
+
+@pytest.mark.parametrize("name", ["_template", "../x", "org/model", ""])
+def test_name_must_be_one_folder(repo, name):
+    with pytest.raises(SystemExit):
+        run(repo, answers("[1]", "[2]"), name)
 
 
 @pytest.mark.parametrize(
@@ -67,12 +89,14 @@ def test_unreadable_answer_is_written_empty(repo, capsys):
         (answers("[1]", "[2]")[:1], "1 missing rows"),
         (answers("[1]", "[2]") + answers("[1]", "[2]")[:1], "1 repeated rows"),
         ([*answers("[1]", "[2]"), {"id": "9", "time": "2020-01-01", "prediction": "[1]"}], "1 unknown rows"),
+        ([{"id": p["id"], "time": p["time"], "response": "[1]"} for p in PROMPTS], "2 rows without a `prediction`"),
+        ([{"id": "1", "prediction": "[1]"}], "prediction file, line 1 is not a JSON object"),
     ],
 )
 def test_wrong_rows_stop_the_submission(repo, capsys, rows, message):
     assert run(repo, rows) == 1
     assert message in capsys.readouterr().out
-    assert not (repo / "submissions").exists()
+    assert not (repo / "submissions" / "m").exists()
 
 
 def test_changed_prompts_stop_the_submission(repo, capsys):

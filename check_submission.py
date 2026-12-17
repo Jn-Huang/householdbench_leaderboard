@@ -20,6 +20,8 @@ import argparse
 import csv
 import hashlib
 import json
+import re
+import shutil
 import sys
 from collections import Counter
 from pathlib import Path
@@ -33,8 +35,19 @@ Key = tuple[str, str]
 
 
 def read_jsonl(path: Path) -> list[dict]:
+    rows = []
     with path.open(encoding="utf-8") as handle:
-        return [json.loads(line) for line in handle if line.strip()]
+        for number, line in enumerate(handle, start=1):
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                row = None
+            if not isinstance(row, dict) or "id" not in row or "time" not in row:
+                raise ValueError(f"line {number} is not a JSON object with `id` and `time`")
+            rows.append(row)
+    return rows
 
 
 def row_key(row: dict) -> Key:
@@ -64,7 +77,11 @@ def check_prompts(prompts_dir: Path, checksums: dict[str, dict[str, str]]) -> tu
         if not path.is_file():
             problems.append(f"{task}: no prompt file")
             continue
-        rows = read_jsonl(path)
+        try:
+            rows = read_jsonl(path)
+        except ValueError as error:
+            problems.append(f"{task}: prompt file, {error}")
+            continue
         if len(rows) != int(expected["rows"]):
             problems.append(f"{task}: {len(rows)} prompts, expected {expected['rows']}")
         elif prompt_checksum(rows) != expected["sha256"]:
@@ -76,9 +93,12 @@ def check_prompts(prompts_dir: Path, checksums: dict[str, dict[str, str]]) -> tu
 
 def final_answer(task: str, prediction: object) -> str:
     """The answer the scorer would read, or an empty string if it can't read one."""
-    if not parse_response(prediction, get_task_spec(task)).ok:
-        return ""
-    return json.dumps(extract_json_value(prediction))
+    try:
+        if parse_response(prediction, get_task_spec(task)).ok:
+            return json.dumps(extract_json_value(prediction))
+    except (OverflowError, RecursionError):  # a runaway number or thousands of brackets
+        pass
+    return ""
 
 
 def clean_predictions(task: str, rows: list[dict], keys: list[Key]) -> tuple[list[dict], list[str]]:
@@ -93,11 +113,14 @@ def clean_predictions(task: str, rows: list[dict], keys: list[Key]) -> tuple[lis
     ):
         if number:
             problems.append(f"{task}: {number} {label} rows")
+    unnamed = sum("prediction" not in row for row in rows)
+    if unnamed:
+        problems.append(f"{task}: {unnamed} rows without a `prediction` field")
     if problems:
         return [], problems
     by_key = {row_key(row): row for row in rows}
     return [
-        {"id": key[0], "time": key[1], "prediction": final_answer(task, by_key[key].get("prediction"))}
+        {"id": key[0], "time": key[1], "prediction": final_answer(task, by_key[key]["prediction"])}
         for key in keys
     ], []
 
@@ -110,6 +133,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if bool(args.predictions) != bool(args.name):
         parser.error("--predictions and --name go together")
+    if args.name and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.name):
+        parser.error("--name is one folder name: letters, digits, dots, hyphens and underscores")
 
     checksums = load_checksums()
     keys, problems = check_prompts(args.prompts, checksums)
@@ -122,7 +147,12 @@ def main(argv: list[str] | None = None) -> int:
             if not path.is_file():
                 problems.append(f"{task}: no prediction file")
                 continue
-            cleaned[task], task_problems = clean_predictions(task, read_jsonl(path), task_keys)
+            try:
+                rows = read_jsonl(path)
+            except ValueError as error:
+                problems.append(f"{task}: prediction file, {error}")
+                continue
+            cleaned[task], task_problems = clean_predictions(task, rows, task_keys)
             problems += task_problems
 
     if problems:
@@ -131,15 +161,23 @@ def main(argv: list[str] | None = None) -> int:
     if not args.predictions:
         return 0
 
-    out = ROOT / "submissions" / args.name / "predictions"
+    folder = ROOT / "submissions" / args.name
+    out = folder / "predictions"
     out.mkdir(parents=True, exist_ok=True)
+    invalid = 0
     for task, rows in cleaned.items():
         unreadable = sum(not row["prediction"] for row in rows)
+        invalid += unreadable
         if unreadable:
-            print(f"  {task}: {unreadable} answers can't be read and count as invalid")
+            print(f"  {task}: {unreadable} of {len(rows)} answers can't be read")
         with (out / f"{task}.jsonl").open("w", encoding="utf-8") as handle:
             handle.writelines(json.dumps(row) + "\n" for row in rows)
+    print(f"Invalid answers: {invalid} of {sum(map(len, cleaned.values()))}.")
     print(f"Wrote {len(cleaned)} files to {out.relative_to(ROOT)}/.")
+    settings = folder / "settings.yaml"
+    if not settings.exists():
+        shutil.copy(ROOT / "submissions" / "_template" / "settings.yaml", settings)
+        print(f"Now fill in {settings.relative_to(ROOT)}.")
     return 0
 
 
