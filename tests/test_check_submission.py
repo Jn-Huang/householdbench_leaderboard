@@ -1,6 +1,7 @@
 """Run with: uv run --no-project --with pytest --with "household-bench-eval @ git+https://github.com/Jn-Huang/householdbench_eval" pytest"""
 
 import csv
+import hashlib
 import json
 import random
 import sys
@@ -23,9 +24,9 @@ def write(path: Path, rows: list[dict]) -> None:
     path.write_text("".join(json.dumps(row) + "\n" for row in rows))
 
 
-def publish(monkeypatch, rows: list[dict]) -> None:
+def publish(monkeypatch, rows: list[dict], source: str = "rebuild") -> None:
     """Make `rows` the benchmark's test prompts, with their checksums, row list and groups."""
-    expected = {TASK: {"task": TASK, "rows": str(len(rows)), "sha256": cs.prompt_checksum(rows)}}
+    expected = {TASK: {"task": TASK, "rows": str(len(rows)), "source": source, "sha256": cs.prompt_checksum(rows)}}
     positions = {cs.row_key(row): position for position, row in enumerate(rows, start=1)}
     members: dict[str, list[dict]] = {}
     for row in rows:
@@ -156,22 +157,22 @@ def published_for(rows: list[dict]) -> tuple[dict, dict, dict]:
 def test_changed_rows_are_always_named_and_rarely_too_many(n):
     rows, rng, extra = many(n), random.Random(0), []
     for _ in range(300):
-        changed = rng.sample(range(n), rng.randint(1, 5))
+        changed = rng.sample(range(n), rng.randint(1, cs.allowed_changes(n, "rebuild")))
         check = cs.check_task(TASK, revised(rows, changed), *published_for(rows))
         named = {key for key in check.differ}
         assert {cs.row_key(rows[i]) for i in changed} <= named
         extra.append(len(named) - len(changed))
-    assert sum(extra) / len(extra) < 0.05
+    assert sum(extra) / len(extra) < 0.1
 
 
-@pytest.mark.parametrize("n", [79, 100, 200])
-def test_every_group_holds_nine_or_ten_rows(n):
+@pytest.mark.parametrize("n", [1, 9, 11, 15, 41, 79, 100, 200])
+def test_every_group_holds_at_least_ten_rows_or_the_whole_task(n):
     sizes = {}
     for names in cs.row_groups(TASK, n).values():
         assert len(names) == cs.PARTITIONS
         for group in names:
             sizes[group] = sizes.get(group, 0) + 1
-    assert set(sizes.values()) <= {9, 10}
+    assert min(sizes.values()) >= min(n, 10)
 
 
 def test_a_few_changed_or_missing_rows_are_allowed_and_left_out(tmp_path, monkeypatch, capsys):
@@ -205,6 +206,28 @@ def test_too_many_changed_rows_stop_the_submission(tmp_path, monkeypatch, capsys
     write(tmp_path / "prompts" / f"{TASK}.jsonl", revised(rows, changed=list(range(0, 200, 19))))
     assert cs.main(["--prompts", str(tmp_path / "prompts")]) == 1
     assert "At most 10 may differ or be missing" in capsys.readouterr().out
+
+
+def test_downloaded_tasks_must_match_exactly(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(cs, "ROOT", tmp_path)
+    rows = many(200)
+    publish(monkeypatch, rows, source="Hugging Face")
+    write(tmp_path / "prompts" / f"{TASK}.jsonl", revised(rows, changed=[3]))
+    assert cs.main(["--prompts", str(tmp_path / "prompts")]) == 1
+    assert "At most 0 may differ" in capsys.readouterr().out
+
+
+def test_a_prompt_without_its_text_is_reported(repo, capsys):
+    write(repo / "prompts" / f"{TASK}.jsonl", [PROMPTS[0], {"id": "1", "time": "2020-02-01", "user": "b"}])
+    assert cs.main(["--prompts", str(repo / "prompts")]) == 1
+    assert "1 rows without a `system` or `user` text" in capsys.readouterr().out
+
+
+def test_receipt_needs_the_prompts_not_just_their_published_checksum():
+    rows = many(3)
+    header = hashlib.sha256(json.dumps(["householdbench prompt receipt", "a", TASK]).encode() + b"\n")
+    header.update(cs.prompt_checksum(rows).encode())
+    assert cs.receipt("a", TASK, rows) != header.hexdigest()
 
 
 def test_receipt_depends_on_the_name_and_the_prompts():

@@ -89,6 +89,29 @@ def test_other_files_fail(submission):
     assert pr.check_folder(submission) == ["m: unexpected file prompts.jsonl"]
 
 
+def test_a_malformed_prompt_check_fails(submission):
+    path = submission / cs.PROMPT_CHECK
+    path.write_text(path.read_text().splitlines()[0] + "\n" + f"{TASK},40\n")
+    assert "must have the columns" in pr.check_folder(submission)[0]
+
+
+def test_symbolic_links_fail(submission):
+    (submission / "predictions" / f"{TASK}.jsonl").unlink()
+    (submission / "predictions" / f"{TASK}.jsonl").symlink_to(submission / "settings.yaml")
+    assert "symbolic links aren't allowed" in pr.check_folder(submission)[0]
+
+
+def test_quoted_settings_are_read(submission):
+    settings = submission / "settings.yaml"
+    settings.write_text(settings.read_text().replace("run_by: self", 'run_by: "self"'))
+    assert pr.check_folder(submission) == []
+
+
+def test_a_removed_submission_fails(submission, capsys):
+    assert pr.main([str(submission.parent / "gone")]) == 1
+    assert "removes this submission" in capsys.readouterr().out
+
+
 def test_we_run_it_needs_only_settings(submission):
     folder = submission.parent / "n"
     folder.mkdir()

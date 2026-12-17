@@ -14,9 +14,11 @@ each row. Prompts, reasoning and any text around the answer are left out, becaus
 repeat survey data that may not be redistributed.
 
 A survey provider can revise its data after the benchmark was built, so a rebuilt task can
-lose a test row or change a few. Up to 5% of a task's rows may differ or be missing; the
-check names the rows that differ. It compares checksums over groups of 9 or 10 rows, never
-over one row, so the published checksums can't be used to recover survey answers.
+lose a test row or change a few. In the 15 rebuilt tasks up to 5% of the rows may differ or be
+missing; the check names the rows that differ. Rows that differ are scored as usual, and missing
+rows count as invalid answers. The 17 downloaded tasks must match exactly. The check compares
+checksums over groups of at least 10 rows, never over one row, so the published checksums can't
+be used to recover survey answers.
 """
 
 from __future__ import annotations
@@ -69,20 +71,28 @@ def row_key(row: dict) -> Key:
     return str(row["id"]), str(row["time"])
 
 
+def prompt_records(rows: list[dict]) -> list[bytes]:
+    """What a model sees, one line per row, sorted by id and time."""
+    return [
+        json.dumps([*row_key(row), row["system"], row["user"]], ensure_ascii=True).encode() + b"\n"
+        for row in sorted(rows, key=row_key)
+    ]
+
+
 def prompt_checksum(rows: list[dict]) -> str:
     """SHA-256 of what a model sees, whatever the row order or the extra fields."""
     digest = hashlib.sha256()
-    for row in sorted(rows, key=row_key):
-        record = [*row_key(row), row["system"], row["user"]]
-        digest.update(json.dumps(record, ensure_ascii=True).encode() + b"\n")
+    for record in prompt_records(rows):
+        digest.update(record)
     return digest.hexdigest()
 
 
 def receipt(name: str, task: str, rows: list[dict]) -> str:
-    """Checksum of the matching prompts and the submission's name. Only someone with the
+    """SHA-256 of the submission's name followed by the matching prompts. Only someone with the
     prompts can compute it, and it differs between submissions, so it can't be copied."""
     digest = hashlib.sha256(json.dumps(["householdbench prompt receipt", name, task]).encode() + b"\n")
-    digest.update(prompt_checksum(rows).encode())
+    for record in prompt_records(rows):
+        digest.update(record)
     return digest.hexdigest()
 
 
@@ -95,11 +105,12 @@ def row_hash(task: str, key: Key) -> str:
 def row_groups(task: str, rows: int) -> dict[int, tuple[str, ...]]:
     """The checksum groups of each test row, by its position in the sample.
 
-    Each of the 8 partitions orders the positions by a hash and cuts them into groups of 9 or
-    10 rows. A row whose groups all differ almost always differs itself.
+    Each of the 8 partitions orders the positions by a hash and cuts them into groups of at
+    least 10 rows (a task with fewer rows has one group). A row whose groups all differ almost
+    always differs itself.
     """
     out: dict[int, list[str]] = {position: [] for position in range(1, rows + 1)}
-    count = math.ceil(rows / GROUP)
+    count = max(1, rows // GROUP)
     for partition in range(1, PARTITIONS + 1):
         order = sorted(out, key=lambda p: hashlib.sha256(f"{task}\t{partition}\t{p}".encode()).digest())
         size, larger = divmod(rows, count)
@@ -112,8 +123,9 @@ def row_groups(task: str, rows: int) -> dict[int, tuple[str, ...]]:
     return {position: tuple(names) for position, names in out.items()}
 
 
-def allowed_changes(rows: int) -> int:
-    return math.floor(rows * MAX_CHANGED_SHARE)
+def allowed_changes(rows: int, source: str) -> int:
+    """Rows that may differ or be missing. Downloaded tasks can't be revised, so none there."""
+    return math.floor(rows * MAX_CHANGED_SHARE) if source == "rebuild" else 0
 
 
 def load_checksums(path: Path = CHECKSUMS) -> dict[str, dict[str, str]]:
@@ -142,6 +154,7 @@ def load_group_checksums(path: Path = GROUP_CHECKSUMS) -> dict[str, dict[str, st
 class TaskCheck:
     task: str
     expected: int
+    source: str
     rows: list[dict] = field(default_factory=list)  # the benchmark's rows in the file, in file order
     differ: list[Key] = field(default_factory=list)  # rows whose prompt may differ
     extra: list[Key] = field(default_factory=list)  # rows that aren't test rows; left out
@@ -160,8 +173,12 @@ class TaskCheck:
         return [row for row in self.rows if row_key(row) not in differ]
 
     @property
+    def allowed(self) -> int:
+        return allowed_changes(self.expected, self.source)
+
+    @property
     def accepted(self) -> bool:
-        return self.changed <= allowed_changes(self.expected)
+        return self.changed <= self.allowed
 
     def summary(self) -> str:
         parts = [f"{self.task}: {len(self.matching_rows)} of {self.expected} rows match"]
@@ -182,7 +199,7 @@ def check_task(task: str, rows: list[dict], expected: dict[str, str], test_rows:
     A row is reported only if all of its groups differ, so one or two changed rows are named
     exactly. More changed rows can, rarely, also name a row that matches.
     """
-    check = TaskCheck(task, int(expected["rows"]))
+    check = TaskCheck(task, int(expected["rows"]), expected["source"])
     positions = {}
     for row in rows:
         position = test_rows.get(row_hash(task, row_key(row)))
@@ -223,12 +240,14 @@ def check_prompts(prompts_dir: Path, checksums: dict[str, dict[str, str]]) -> tu
         if repeated:
             problems.append(f"{task}: {repeated} repeated rows in the prompt file")
             continue
+        incomplete = sum(not isinstance(row.get(field), str) for row in rows for field in ("system", "user"))
+        if incomplete:
+            problems.append(f"{task}: {incomplete} rows without a `system` or `user` text")
+            continue
         check = check_task(task, rows, expected, test_rows[task], groups[task])
         checks[task] = check
         if not check.accepted:
-            problems.append(
-                f"{check.summary()}. At most {allowed_changes(check.expected)} may differ or be missing"
-            )
+            problems.append(f"{check.summary()}. At most {check.allowed} may differ or be missing")
     return checks, problems
 
 

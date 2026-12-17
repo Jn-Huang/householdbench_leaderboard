@@ -1,7 +1,10 @@
 name: Check submission
 
+# pull_request_target runs this file and the checking script from the base branch, so a pull
+# request can't change what it is checked against. The pull request's files are only read,
+# never run.
 on:
-  pull_request:
+  pull_request_target:
 
 permissions:
   contents: read
@@ -10,18 +13,18 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - name: Check out the pull request
-        uses: actions/checkout@v4
-        with:
-          path: pr
-          fetch-depth: 0
-      # The checking script and checksums come from the base branch, so a pull request
-      # can't change what it is checked against.
       - name: Check out the base branch
         uses: actions/checkout@v4
         with:
           path: base
-          ref: ${{ github.base_ref }}
+          persist-credentials: false
+      - name: Check out the pull request
+        uses: actions/checkout@v4
+        with:
+          path: pr
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v6
       - name: Check the submission folders this pull request changes
         working-directory: base

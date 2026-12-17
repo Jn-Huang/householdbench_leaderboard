@@ -51,14 +51,15 @@ Run it right after the rebuild. It should print `32 of 32 tasks match the benchm
 compares each task with [`prompt_checksums.csv`](../prompt_checksums.csv): a SHA-256 over the `id`,
 `time`, `system` and `user` of every row, sorted by `id` and `time`. Row order and other fields
 don't matter. [`test_rows.csv`](../test_rows.csv) lists each task's test rows by a hash of `id` and
-`time`, and [`prompt_groups.csv`](../prompt_groups.csv) holds the same checksum over groups of 9 or 10
-rows, so the script can name the rows that differ. No checksum covers a single row, so none of them
+`time`, and [`prompt_groups.csv`](../prompt_groups.csv) holds the same checksum over groups of 10 to
+12 rows, so the script can name the rows that differ. No checksum covers a single row, so none of them
 can be used to recover survey answers.
 
 Survey providers revise their data. IPUMS CPS only serves its current revision, and the October
 2026 one gives the right test prompts. If a revision leaves a few rows of a rebuilt task different
-or missing, up to 5% of the task (10 of 200 rows) is allowed: the script names those rows and leaves
-them out of your submission, and we score the rest. If more differ, compare your extract with the
+or missing, up to 5% of the task (10 of 200 rows) is allowed, and the script names those rows. Rows
+that differ stay in your submission and are scored as usual; missing rows count as invalid answers.
+The 17 downloaded tasks must match exactly. If more differ, compare your extract with the
 variables, samples and formats in the code repository's
 [`scripts/README.md`](https://github.com/Jn-Huang/householdbench_eval/blob/main/scripts/README.md#manual-downloads),
 then open an issue here with the script's output.
@@ -136,8 +137,9 @@ submissions/<your_model>/
 ```
 
 A check runs on every pull request (`check_pull_request.py`). It needs no survey data: it checks
-the files, the rows, the answers and the number of rows that differ. If you want us to run your
-model, the folder holds only `settings.yaml`.
+the files, the rows, the answers and the number of rows that differ. Before merging, we also
+recompute your receipts from the benchmark's prompts. If you want us to run your model, the folder
+holds only `settings.yaml`.
 
 ## Notes for coding agents
 

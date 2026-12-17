@@ -11,13 +11,13 @@
     uv run check_pull_request.py submissions/<name> --prompts <dir>
 
 Without --prompts it needs no survey data: it checks the files, the rows and the answers, and
-that at most 5% of each task's rows differ or are missing. With --prompts, a folder with the
-benchmark's own test prompts, it also recomputes each task's receipt, which shows that the
-submitter checked the right prompts. Run that before merging: the pull-request workflow can't,
-and a pull request can change the workflow itself.
+that at most 5% of each rebuilt task's rows differ or are missing (none in a downloaded task).
+With --prompts, a folder with the benchmark's own test prompts, it also recomputes each task's
+receipt, which shows that the submitter checked the right prompts. Run that before merging.
 
 The workflow runs this script and its checksum files from the base branch, and reads only the
-submission folders from the pull request's checkout (--pull-request).
+submission folders from the pull request's checkout (--pull-request); it runs nothing from the
+pull request.
 """
 
 from __future__ import annotations
@@ -36,13 +36,19 @@ RUN_BY = ("self", "householdbench")
 REQUIRED_SETTINGS = ("name", "run_by", "training_data")
 
 
+PROMPT_CHECK_COLUMNS = ["task", "rows", "missing", "may_differ", "receipt"]
+
+
 def read_settings(path: Path) -> dict[str, str]:
     """Top-level `key: value` pairs of settings.yaml; nested settings are not needed here."""
     settings = {}
     for line in path.read_text(encoding="utf-8").splitlines():
         match = re.match(r"([A-Za-z_]+):\s*(.*?)\s*(?:#.*)?$", line)
         if match:
-            settings[match[1]] = match[2]
+            value = match[2]
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+                value = value[1:-1]
+            settings[match[1]] = value
     return settings
 
 
@@ -59,6 +65,9 @@ def check_folder(folder: Path, gold: Path | None = None) -> list[str]:
     run_by = settings.get("run_by")
     if run_by not in RUN_BY:
         return [*problems, f"{name}: run_by is {run_by!r}, not self or householdbench"]
+    links = [path for path in [folder, *folder.rglob("*")] if path.is_symlink()]
+    if links:
+        return [f"{name}: symbolic links aren't allowed ({links[0].relative_to(folder.parent)})"]
     files = sorted(path.relative_to(folder).as_posix() for path in folder.rglob("*") if path.is_file())
     if run_by == "householdbench":
         return problems + [f"{name}: unexpected file {path}" for path in files if path != "settings.yaml"]
@@ -71,9 +80,14 @@ def check_folder(folder: Path, gold: Path | None = None) -> list[str]:
         return problems
 
     with (folder / cs.PROMPT_CHECK).open(encoding="utf-8", newline="") as handle:
-        prompt_check = {row["task"]: row for row in csv.DictReader(handle)}
-    if set(prompt_check) != set(checksums):
-        return [f"{name}: {cs.PROMPT_CHECK} must have one row per task"]
+        reader = csv.DictReader(handle)
+        entries = list(reader)
+    prompt_check = {row["task"]: row for row in entries}
+    if (reader.fieldnames != PROMPT_CHECK_COLUMNS or len(prompt_check) != len(entries)
+            or set(prompt_check) != set(checksums)
+            or any(None in row.values() or None in row for row in entries)):
+        columns = ", ".join(PROMPT_CHECK_COLUMNS)
+        return [f"{name}: {cs.PROMPT_CHECK} must have the columns {columns} and one row per task; write it with check_submission.py"]
     test_rows = cs.load_test_rows()
     gold_checks = cs.check_prompts(gold, checksums)[0] if gold else {}
     for task, expected in checksums.items():
@@ -95,9 +109,9 @@ def check_folder(folder: Path, gold: Path | None = None) -> list[str]:
             problems.append(f"{name}/{task}: {len(keys)} rows and {missing} missing, expected {expected['rows']}")
         if not differ <= {f"{key[0]}@{key[1]}" for key in keys}:
             problems.append(f"{name}/{task}: may_differ lists rows that aren't in the predictions")
-        if len(differ) + missing > cs.allowed_changes(int(expected["rows"])):
-            problems.append(f"{name}/{task}: {len(differ) + missing} rows differ or are missing; at most "
-                            f"{cs.allowed_changes(int(expected['rows']))} may")
+        allowed = cs.allowed_changes(int(expected["rows"]), expected["source"])
+        if missing < 0 or len(differ) + missing > allowed:
+            problems.append(f"{name}/{task}: {len(differ) + missing} rows differ or are missing; at most {allowed} may")
         for row in rows:
             if set(row) != {"id", "time", "prediction"} or not isinstance(row["prediction"], str):
                 problems.append(f"{name}/{task}: rows must hold only id, time and a prediction string")
@@ -116,7 +130,9 @@ def check_folder(folder: Path, gold: Path | None = None) -> list[str]:
 
 
 def changed_folders(base: str, checkout: Path) -> tuple[list[Path], list[str]]:
-    """Submission folders a pull request touches, and the files it changes outside them."""
+    """Submission folders a pull request touches, and the files it changes outside them.
+
+    A folder the pull request removes is returned too; checking it reports the removal."""
     output = subprocess.run(["git", "diff", "--name-only", "--no-renames", "-z", f"{base}...HEAD"],
                             cwd=checkout, check=True, capture_output=True, text=True).stdout
     paths = [path for path in output.split("\0") if path]
@@ -146,10 +162,10 @@ def main(argv: list[str] | None = None) -> int:
     if not folders and not problems:
         parser.error("give submission folders or --changed-since")
     for folder in folders:
-        if folder.is_dir():
+        if folder.is_dir() and not folder.is_symlink():
             problems += check_folder(folder, args.prompts)
         else:
-            print(f"{folder}: removed")
+            problems.append(f"{folder.name}: the pull request removes this submission; ask us instead")
     if problems:
         print("\n".join(["Problems:", *(f"  {problem}" for problem in problems)]))
         return 1
