@@ -6,9 +6,8 @@ There are two ways:
 
 | | You run it | We run it |
 |---|---|---|
-| **Works for** | Any method: LLMs, fine-tuned models, ensembles, classical machine learning | Models with a public API or open weights |
 | **Your pull request adds** | `settings.yaml` and predictions for all 32 tasks | `settings.yaml` |
-| **You need** | Your own copies of the licensed surveys, to rebuild 15 of the tasks | Nothing else |
+| **You need** | The test prompts of all 32 tasks: 17 to download, 15 to rebuild with our code | A model with a public API or open weights |
 
 We compute the scores and add your entry to the leaderboard.
 
@@ -16,8 +15,10 @@ We compute the scores and add your entry to the leaderboard.
 
 1. Fork this repository and copy `submissions/_template/` to `submissions/<your_model>/`.
 2. Fill in `settings.yaml`. If you want us to run the model, go to step 5.
-3. Get the 32 test prompt files with the
-   [HouseholdBench code](https://github.com/Jn-Huang/householdbench_eval) and run your method on them.
+3. Get the test prompts and run your method on them. Download 17 tasks from
+   [Hugging Face](https://huggingface.co/datasets/householdbench/householdbench-eval). The other 15
+   use surveys we can't share: get your own copies and
+   [rebuild these tasks with our code](https://github.com/Jn-Huang/householdbench_eval#rebuilding-all-32-tasks).
 4. Check your files. This also writes them in the submission format:
 
    ```bash
