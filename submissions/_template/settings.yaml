@@ -1,0 +1,13 @@
+name: My Model                # shown on the leaderboard
+run_by: self                  # self, or householdbench if you want us to run it
+model: org/model-name         # API model ID or Hugging Face repository; empty for other methods
+link:                         # optional: paper, code or model page
+
+settings:                     # add or remove fields to fit your method
+  reasoning_effort: medium
+  temperature: 1.0
+  max_tokens: 8192
+  answers_per_prompt: 1       # if more than 1, say in notes how you combined them
+
+training_data: none           # what you trained or tuned on
+notes:
