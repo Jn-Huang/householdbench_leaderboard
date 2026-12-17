@@ -188,7 +188,8 @@ class TaskCheck:
         if self.missing:
             parts.append(f"{self.missing} missing")
         if self.extra:
-            parts.append(f"{len(self.extra)} rows that aren't test rows were left out")
+            extra = len(self.extra)
+            parts.append(f"{extra} {'row' if extra == 1 else 'rows'} not in the test set, left out")
         return "; ".join(parts)
 
 
