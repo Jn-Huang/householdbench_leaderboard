@@ -47,14 +47,22 @@ cd ../householdbench_leaderboard
 uv run check_submission.py --prompts ../householdbench_eval/data/householdbench_evalsample/pre_cutoff
 ```
 
-It should print `32 of 32 tasks match the benchmark.` The script compares each task with
-[`prompt_checksums.csv`](../prompt_checksums.csv): a SHA-256 over the `id`, `time`, `system` and
-`user` of every row, sorted by `id` and `time`. Row order and other fields don't matter.
+Run it right after the rebuild. It should print `32 of 32 tasks match the benchmark.` The script
+compares each task with [`prompt_checksums.csv`](../prompt_checksums.csv): a SHA-256 over the `id`,
+`time`, `system` and `user` of every row, sorted by `id` and `time`. Row order and other fields
+don't matter. [`test_rows.csv`](../test_rows.csv) lists each task's test rows by a hash of `id` and
+`time`, and [`prompt_groups.csv`](../prompt_groups.csv) holds the same checksum over groups of 10 to
+12 rows, so the script can name the rows that differ. No checksum covers a single row, so none of them
+can be used to recover survey answers.
 
-If a rebuilt task doesn't match, compare your extract with the variables, samples and formats in
-the code repository's [`scripts/README.md`](https://github.com/Jn-Huang/householdbench_eval/blob/main/scripts/README.md#manual-downloads).
-IPUMS CPS only serves its current revision. The October 2026 revision gives the right test prompts. If a later
-one doesn't, open an issue here.
+Survey providers revise their data. IPUMS CPS only serves its current revision, and the October
+2026 one gives the right test prompts. If a revision leaves a few rows of a rebuilt task different
+or missing, up to 5% of the task (10 of 200 rows) is allowed, and the script names those rows. Rows
+that differ stay in your submission and are scored as usual; missing rows count as invalid answers.
+The 17 downloaded tasks must match exactly. If more differ, compare your extract with the
+variables, samples and formats in the code repository's
+[`scripts/README.md`](https://github.com/Jn-Huang/householdbench_eval/blob/main/scripts/README.md#manual-downloads),
+then open an issue here with the script's output.
 
 ### 3. Run your method
 
@@ -97,7 +105,9 @@ uv run check_submission.py \
 
 The script checks the prompts again, checks that every row is there exactly once, and writes
 `submissions/<your_model>/predictions/<task>.jsonl` (about 0.5 MB in total). Those files hold only
-`id`, `time` and the final answer. An answer the scorer can't read is written as an empty string
+`id`, `time` and the final answer. It also writes `prompt_check.csv`: for each task, the rows that
+differ or are missing and a receipt, a checksum of your matching prompts and your submission's
+name. We recompute the receipt from the benchmark's prompts to confirm which prompts you used. An answer the scorer can't read is written as an empty string
 and counts as invalid; the script prints how many there are. Commit these files, not your raw ones.
 If your folder has no `settings.yaml` yet, the script adds the template.
 
@@ -120,16 +130,23 @@ Your pull request should only add files under `submissions/<your_model>/`:
 ```text
 submissions/<your_model>/
   settings.yaml
+  prompt_check.csv
   predictions/
     cons_cex_categories.jsonl
     ...                          32 files
 ```
 
+A check runs on every pull request (`check_pull_request.py`). It needs no survey data: it checks
+the files, the rows, the answers and the number of rows that differ. Before merging, we also
+recompute your receipts from the benchmark's prompts. If you want us to run your model, the folder
+holds only `settings.yaml`.
+
 ## Notes for coding agents
 
 - Stop and ask the person before you register with a survey provider, accept its terms, or start a
   paid run.
-- Don't edit `prompt_checksums.csv` or the prompts to make a check pass.
+- Don't edit `prompt_checksums.csv`, `prompt_groups.csv`, `test_rows.csv` or the prompts to make a
+  check pass, and don't edit `prompt_check.csv` by hand.
 - Ask the person what the model was trained on. Don't guess `training_data`.
 - Don't blank or drop answers. If many are invalid, tell the person.
 - Never commit prompts, raw survey files, raw model outputs or reasoning.

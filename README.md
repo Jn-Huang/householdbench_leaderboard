@@ -19,7 +19,8 @@ We compute the scores and add your entry to the leaderboard.
    [Hugging Face](https://huggingface.co/datasets/householdbench/householdbench-eval). The other 15
    use surveys we can't share: get your own copies and
    [rebuild these tasks with our code](https://github.com/Jn-Huang/householdbench_eval#rebuilding-all-32-tasks).
-4. Check your files. This also writes them in the submission format:
+4. Check your files. This also writes them in the submission format. Run it with only
+   `--prompts` right after you get the prompts, to see whether they match:
 
    ```bash
    uv run check_submission.py --prompts <prompts> --predictions <predictions> --name <your_model>
