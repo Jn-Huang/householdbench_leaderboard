@@ -1,0 +1,11 @@
+name: "TEST ONLY — Azure GPT-5.6 Luna, one pre-cutoff row (unranked)"
+run_by: self
+model: gpt-5.6-luna-2026-07-09
+settings:
+  deployment: gpt-5.6-luna
+  reasoning_effort: none
+  temperature: 1.0
+  max_completion_tokens: 128
+  answers_per_prompt: 1
+training_data: "No submitter training or tuning. Provider training data undisclosed here."
+notes: "Pipeline smoke test only. First public cons_cex_total row. Two prior diagnostic calls on the same row exhausted their reasoning budgets with empty answers (default/512 and low/1024). Keep off leaderboard."
